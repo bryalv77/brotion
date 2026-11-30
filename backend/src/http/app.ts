@@ -40,6 +40,7 @@ export function createApp(bindings: Pick<AppBindings, "CLIENT_ORIGIN">): Hono<Ap
         "Authorization",
         "X-Client-Platform",
         "X-Refresh-Token",
+        "X-Turnstile-Token",
       ],
       allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
     }),

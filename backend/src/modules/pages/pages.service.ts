@@ -1,10 +1,10 @@
-import { extractText } from "@notion-clone/shared";
 import type { Prisma } from "@prisma/client";
 import type { PageSummaryDTO } from "@notion-clone/shared";
 import { getPrisma } from "../../prisma/client.js";
 import {
   assertWorkspaceMember,
   getAccessiblePage,
+  MAX_TREE_DEPTH,
 } from "../auth/permissions.service.js";
 import { toPageDTO, toPageSummaryDTO } from "./pages.dto.js";
 import { badRequest, notFound, unprocessableEntity } from "../../utils/errors.js";
@@ -98,11 +98,14 @@ export async function createPage(
 
 /** Get a page + its blocks (ordered by `order`). */
 export async function getPageWithBlocks(pageId: string, userId: string) {
-  const { page } = await getAccessiblePage(pageId, userId);
-  const blocks = await getPrisma().block.findMany({
-    where: { page_id: pageId },
-    orderBy: [{ order: "asc" }, { created_at: "asc" }],
-  });
+  // Fetch blocks alongside the access check; they're discarded if it throws.
+  const [{ page }, blocks] = await Promise.all([
+    getAccessiblePage(pageId, userId),
+    getPrisma().block.findMany({
+      where: { page_id: pageId },
+      orderBy: [{ order: "asc" }, { created_at: "asc" }],
+    }),
+  ]);
   // Lazy import to avoid a circular dep with the blocks dto helper.
   const { toBlockDTO } = await import("./pages.dto.js");
   return { page: toPageDTO(page), blocks: blocks.map(toBlockDTO) };
@@ -193,10 +196,9 @@ export async function permanentDeletePage(pageId: string, userId: string) {
   const ids = await collectSubtreeIds(page.id);
   await getPrisma().$transaction(async (tx) => {
     await tx.block.deleteMany({ where: { page_id: { in: ids } } });
-    // Leaf-first to satisfy the self-FK NO ACTION.
-    for (const id of [...ids].reverse()) {
-      await tx.page.deleteMany({ where: { id } });
-    }
+    // One statement: the self-FK is NO ACTION, which Postgres checks at the end
+    // of the statement, so deleting the whole subtree at once is safe.
+    await tx.page.deleteMany({ where: { id: { in: ids } } });
   });
 }
 
@@ -222,24 +224,20 @@ export async function duplicatePage(pageId: string, userId: string) {
         last_updated_by: userId,
       },
     });
-    // Clone blocks, remapping parent_block_id into the new tree.
-    const idMap = new Map<string, string>();
-    for (const b of srcBlocks) {
-      const newId = idMap.get(b.id) ?? crypto.randomUUID();
-      idMap.set(b.id, newId);
-      const newParent = b.parent_block_id
-        ? idMap.get(b.parent_block_id) ?? null
-        : null;
-      await tx.block.create({
-        data: {
-          id: newId,
+    // Clone blocks in one insert, remapping parent_block_id into the new tree.
+    // Ids are assigned up front so a child sorted before its parent keeps it.
+    const idMap = new Map(srcBlocks.map((b) => [b.id, crypto.randomUUID()] as const));
+    if (srcBlocks.length) {
+      await tx.block.createMany({
+        data: srcBlocks.map((b) => ({
+          id: idMap.get(b.id)!,
           page_id: newPage.id,
-          parent_block_id: newParent,
+          parent_block_id: b.parent_block_id ? idMap.get(b.parent_block_id) ?? null : null,
           type: b.type,
           content: b.content as Prisma.InputJsonValue,
           order: b.order,
           created_by: userId,
-        },
+        })),
       });
     }
     return newPage;
@@ -262,15 +260,36 @@ export async function refreshPageContentTextTx(
   db: Prisma.TransactionClient | ReturnType<typeof getPrisma>,
   pageId: string,
 ): Promise<void> {
-  const blocks = await db.block.findMany({
-    where: { page_id: pageId },
-    select: { content: true },
-  });
-  const text = blocks.map((b) => extractText(b.content)).filter(Boolean).join(" ");
-  await db.page.update({
-    where: { id: pageId },
-    data: { content_text: text },
-  });
+  // One statement, computed in Postgres: no block JSON crosses the wire. Mirrors
+  // shared/blockText.ts `extractText` (code `text`, `rich_text` runs, table
+  // `cells`), dropping empty results and joining with spaces.
+  await db.$executeRaw`
+    UPDATE pages SET content_text = COALESCE((
+      SELECT string_agg(t, ' ' ORDER BY ord, created_at)
+      FROM (
+        SELECT b."order" AS ord, b.created_at, CASE
+          WHEN jsonb_typeof(b.content -> 'text') = 'string' THEN b.content ->> 'text'
+          WHEN jsonb_typeof(b.content -> 'rich_text') = 'array' THEN (
+            SELECT COALESCE(string_agg(COALESCE(r ->> 'text', ''), ' ' ORDER BY i), '')
+            FROM jsonb_array_elements(b.content -> 'rich_text') WITH ORDINALITY AS x(r, i)
+          )
+          WHEN jsonb_typeof(b.content -> 'cells') = 'array' THEN (
+            SELECT COALESCE(string_agg(
+              CASE WHEN jsonb_typeof(cell) = 'array' THEN (
+                SELECT COALESCE(string_agg(COALESCE(r ->> 'text', ''), ' ' ORDER BY j), '')
+                FROM jsonb_array_elements(cell) WITH ORDINALITY AS y(r, j)
+              ) ELSE '' END, ' ' ORDER BY i), '')
+            FROM jsonb_array_elements(b.content -> 'cells') WITH ORDINALITY AS x(cell, i)
+          )
+          ELSE ''
+        END AS t
+        FROM blocks b
+        WHERE b.page_id = ${pageId}
+      ) s
+      WHERE t <> ''
+    ), '')
+    WHERE id = ${pageId}
+  `;
 }
 
 /** BFS the subtree of page ids rooted at `rootId` (inclusive). */
@@ -301,20 +320,19 @@ export async function isPageDescendant(
   pageId: string,
   candidateParentId: string,
 ): Promise<boolean> {
-  let current: string | null = candidateParentId;
-  const guard = new Set<string>();
-  while (current !== null) {
-    const id: string = current;
-    if (id === pageId) return true;
-    if (guard.has(id)) return false; // safety against a pre-existing cycle
-    guard.add(id);
-    const row = await getPrisma().page.findUnique({
-      where: { id },
-      select: { parent_id: true },
-    });
-    current = row?.parent_id ?? null;
-  }
-  return false;
+  if (candidateParentId === pageId) return true;
+  // One recursive query walks the candidate's ancestors (depth-capped for cycles).
+  const [row] = await getPrisma().$queryRaw<Array<{ hit: boolean }>>`
+    WITH RECURSIVE chain(id, parent_id, depth) AS (
+      SELECT id, parent_id, 0 FROM pages WHERE id = ${candidateParentId}
+      UNION ALL
+      SELECT p.id, p.parent_id, c.depth + 1
+      FROM pages p JOIN chain c ON p.id = c.parent_id
+      WHERE c.depth < ${MAX_TREE_DEPTH} AND c.id <> ${pageId}
+    )
+    SELECT EXISTS (SELECT 1 FROM chain WHERE id = ${pageId}) AS hit
+  `;
+  return Boolean(row?.hit);
 }
 
 /**
@@ -389,8 +407,26 @@ export async function getPageAncestors(
   pageId: string,
   userId: string,
 ): Promise<PageSummaryDTO[]> {
-  // Access check first — non-members get 403/404, never a chain.
-  await getAccessiblePage(pageId, userId);
+  // Access check runs alongside the chain query; non-members get 403/404 and
+  // the chain is discarded.
+  const accessCheck = getAccessiblePage(pageId, userId);
+  accessCheck.catch(() => {}); // awaited below; avoid an unhandled rejection meanwhile
+
+  // One recursive query for the whole chain (nearest first); it stops climbing
+  // past a template page and is depth-capped against pre-existing cycles.
+  const rows = await getPrisma().$queryRaw<
+    Array<{ id: string; title: string; icon: string | null; parent_id: string | null; is_template: boolean }>
+  >`
+    WITH RECURSIVE chain(id, title, icon, parent_id, is_template, depth) AS (
+      SELECT id, title, icon, parent_id, is_template, 0 FROM pages WHERE id = ${pageId}
+      UNION ALL
+      SELECT p.id, p.title, p.icon, p.parent_id, p.is_template, c.depth + 1
+      FROM pages p JOIN chain c ON p.id = c.parent_id
+      WHERE NOT c.is_template AND c.depth < ${MAX_TREE_DEPTH}
+    )
+    SELECT id, title, icon, parent_id, is_template FROM chain ORDER BY depth
+  `;
+  await accessCheck;
 
   const chain: Array<{
     id: string;
@@ -399,22 +435,14 @@ export async function getPageAncestors(
     parent_id: string | null;
   }> = [];
   const guard = new Set<string>();
-  let current: string | null = pageId;
-  while (current !== null) {
-    const id: string = current;
-    if (guard.has(id)) break; // safety against a pre-existing cycle
-    guard.add(id);
-    const row = await getPrisma().page.findUnique({
-      where: { id },
-      select: { id: true, title: true, icon: true, parent_id: true, is_template: true },
-    });
-    if (!row) break;
+  for (const row of rows) {
+    if (guard.has(row.id)) break; // safety against a pre-existing cycle
+    guard.add(row.id);
     // A hidden template body page (and anything above it) must never surface in
     // breadcrumbs — stop the walk here.
     if (row.is_template) break;
     // Skip the starting page itself — breadcrumbs are ancestors only.
     if (row.id !== pageId) chain.push(row);
-    current = row.parent_id;
   }
   // chain is nearest-ancestor-first; breadcrumbs read root→leaf.
   chain.reverse();

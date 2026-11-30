@@ -4,13 +4,21 @@ compatibility_date = "2026-11-16"
 compatibility_flags = ["nodejs_compat", "handle_cross_request_promise_resolution"]
 
 # Secrets (set with `wrangler secret put`):
-#   DATABASE_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET
+#   DATABASE_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, TURNSTILE_SECRET_KEY (optional)
 # Optional vars: CLIENT_ORIGIN, COOKIE_SECURE, JWT_ACCESS_TTL, JWT_REFRESH_TTL_DAYS
 
 [vars]
-CLIENT_ORIGIN = "https://notion-clone-web.pages.dev"
+CLIENT_ORIGIN = "https://notion-clone-web.pages.dev,https://notuno.devalv.com,https://docs.bryanalvarado.com,https://notes.bryanalvarado.com"
 COOKIE_SECURE = "true"
 
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "notion-clone-files"
+
+# Cloudflare Hyperdrive: connection pooling to Neon near the Worker (config
+# "notion-clone-db", direct Neon endpoint). Without this binding the Worker
+# falls back to Neon over HTTPS. For `wrangler dev`, set
+# CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE to a local Postgres URL.
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "94ff96da4eff4cc9b77bf93d2e4957ba"

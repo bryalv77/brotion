@@ -14,7 +14,7 @@ const BACKEND = process.env.E2E_BACKEND_URL || "http://127.0.0.1:4000";
 export default defineConfig({
   testDir: "./tests/api",
   testMatch:
-    /(auth|adopt|pages|collab|databases|sheets|import|export|templates|workspaces|images)\.spec\.ts$/,
+    /(auth|adopt|pages|collab|databases|sheets|import|export|templates|workspaces|images|files)\.spec\.ts$/,
   globalSetup: path.resolve(__dirname, "tests/e2e/global-setup.ts"),
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../types.js";
-import { ok, created } from "../http.js";
+import { ok, created, noContent } from "../http.js";
 import { requireAuth, csrfGuard } from "../middleware.js";
-import { badRequest, notFound } from "../../utils/errors.js";
-import { isValidStorageKey, mimeForKey, storeUpload } from "../../modules/files/files.service.js";
+import { badRequest } from "../../utils/errors.js";
+import { deleteAttachment, readUpload, storeUpload } from "../../modules/files/files.service.js";
 import { getPrisma } from "../../prisma/client.js";
 import { getAccessiblePage } from "../../modules/auth/permissions.service.js";
 
@@ -17,6 +17,9 @@ filesRoutes.post("/", requireAuth, csrfGuard, async (c) => {
   }
   const pageId = form.get("page_id");
   const blockId = form.get("block_id");
+  if (typeof pageId === "string" && pageId) {
+    await getAccessiblePage(pageId, c.get("user").id, { minAccess: "EDITOR" });
+  }
 
   const attachment = await storeUpload(c.env.BUCKET, {
     file,
@@ -29,12 +32,8 @@ filesRoutes.post("/", requireAuth, csrfGuard, async (c) => {
 });
 
 filesRoutes.get("/:key", requireAuth, async (c) => {
-  const key = c.req.param("key");
-  const object = isValidStorageKey(key) ? await c.env.BUCKET.get(key) : null;
-  if (!object) throw notFound("File not found.");
-  return new Response(await object.arrayBuffer(), {
-    headers: { "Content-Type": mimeForKey(key) },
-  });
+  const { bytes, headers } = await readUpload(c.env.BUCKET, c.req.param("key"), c.get("user").id);
+  return new Response(bytes, { headers });
 });
 
 /** GET /pages/:pageId/attachments — mounted by app.ts from this module. */
@@ -46,7 +45,8 @@ attachmentsRoutes.get("/", requireAuth, async (c) => {
   });
 
   const attachments = await getPrisma().attachment.findMany({
-    where: { page_id: page.id },
+    // The page's own icon is stored as an attachment too; it is not one the user attached.
+    where: { page_id: page.id, NOT: { url: page.icon ?? "" } },
     orderBy: { created_at: "desc" },
     select: {
       id: true,
@@ -59,4 +59,14 @@ attachmentsRoutes.get("/", requireAuth, async (c) => {
   });
 
   return ok(c, { attachments });
+});
+
+attachmentsRoutes.delete("/:attachmentId", requireAuth, csrfGuard, async (c) => {
+  await deleteAttachment(
+    c.env.BUCKET,
+    c.req.param("pageId")!,
+    c.req.param("attachmentId"),
+    c.get("user").id,
+  );
+  return noContent(c);
 });

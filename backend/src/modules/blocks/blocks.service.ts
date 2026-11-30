@@ -1,6 +1,6 @@
 import type { Prisma, BlockType } from "@prisma/client";
 import { getPrisma } from "../../prisma/client.js";
-import { getAccessiblePage } from "../auth/permissions.service.js";
+import { getAccessiblePage, MAX_TREE_DEPTH } from "../auth/permissions.service.js";
 import { toBlockDTO } from "../pages/pages.dto.js";
 import { refreshPageContentText } from "../pages/pages.service.js";
 import {
@@ -56,16 +56,20 @@ export async function createBlock(
     after_id?: string;
   },
 ) {
-  // Access check + load page once.
-  await getAccessiblePage(pageId, userId, { minAccess: "EDITOR" });
+  // Access check and parent lookup are independent: run them together.
+  const [, parent] = await Promise.all([
+    getAccessiblePage(pageId, userId, { minAccess: "EDITOR" }),
+    input.parent_block_id
+      ? getPrisma().block.findUnique({
+          where: { id: input.parent_block_id },
+          select: { page_id: true },
+        })
+      : null,
+  ]);
 
   // Validate a parent block (if any) belongs to this page.
   let parentId: string | null = null;
   if (input.parent_block_id) {
-    const parent = await getPrisma().block.findUnique({
-      where: { id: input.parent_block_id },
-      select: { page_id: true },
-    });
     if (!parent || parent.page_id !== pageId) {
       throw badRequest("Invalid parent block.");
     }
@@ -75,17 +79,14 @@ export async function createBlock(
   // Compute order.
   let order = input.order;
   if (order === undefined) {
-    const siblings = await getPrisma().block.findMany({
-      where: { page_id: pageId, parent_block_id: parentId },
-      orderBy: [{ order: "asc" }],
-      select: { id: true, order: true },
-    });
-    const { before, after } = await resolveAnchors(
-      pageId,
-      parentId,
-      input.before_id,
-      input.after_id,
-    );
+    const [siblings, { before, after }] = await Promise.all([
+      getPrisma().block.findMany({
+        where: { page_id: pageId, parent_block_id: parentId },
+        orderBy: [{ order: "asc" }],
+        select: { id: true, order: true },
+      }),
+      resolveAnchors(pageId, parentId, input.before_id, input.after_id),
+    ]);
     try {
       order = computeOrder(before, after, siblings);
     } catch {
@@ -109,11 +110,13 @@ export async function createBlock(
 
 /** List a page's blocks ordered by `order`. */
 export async function listBlocks(pageId: string, userId: string) {
-  await getAccessiblePage(pageId, userId);
-  const blocks = await getPrisma().block.findMany({
-    where: { page_id: pageId },
-    orderBy: [{ order: "asc" }, { created_at: "asc" }],
-  });
+  const [, blocks] = await Promise.all([
+    getAccessiblePage(pageId, userId),
+    getPrisma().block.findMany({
+      where: { page_id: pageId },
+      orderBy: [{ order: "asc" }, { created_at: "asc" }],
+    }),
+  ]);
   return blocks.map(toBlockDTO);
 }
 
@@ -160,11 +163,10 @@ export async function reorderBlock(
     new_parent_block_id?: string | null;
   },
 ) {
-  await getAccessiblePage(pageId, userId, { minAccess: "EDITOR" });
-
-  const block = await getPrisma().block.findUnique({
-    where: { id: input.block_id },
-  });
+  const [, block] = await Promise.all([
+    getAccessiblePage(pageId, userId, { minAccess: "EDITOR" }),
+    getPrisma().block.findUnique({ where: { id: input.block_id } }),
+  ]);
   if (!block || block.page_id !== pageId) throw notFound("Block not found.");
 
   const newParentId =
@@ -195,21 +197,18 @@ export async function reorderBlock(
   }
 
   // Compute new order among the (new) parent's children.
-  const siblings = await getPrisma().block.findMany({
-    where: {
-      page_id: pageId,
-      parent_block_id: newParentId,
-      id: { not: block.id },
-    },
-    orderBy: [{ order: "asc" }],
-    select: { id: true, order: true },
-  });
-  const { before, after } = await resolveAnchors(
-    pageId,
-    newParentId,
-    input.before_id,
-    input.after_id,
-  );
+  const [siblings, { before, after }] = await Promise.all([
+    getPrisma().block.findMany({
+      where: {
+        page_id: pageId,
+        parent_block_id: newParentId,
+        id: { not: block.id },
+      },
+      orderBy: [{ order: "asc" }],
+      select: { id: true, order: true },
+    }),
+    resolveAnchors(pageId, newParentId, input.before_id, input.after_id),
+  ]);
   let newOrder: number;
   try {
     newOrder = computeOrder(before, after, siblings);
@@ -223,27 +222,24 @@ export async function reorderBlock(
       .filter((s) => s.id !== block.id)
       .map((s) => s.id);
     const norm = renormalize(orderedIds);
-    await getPrisma().$transaction(async (tx) => {
+    const updated = await getPrisma().$transaction(async (tx) => {
       for (const [id, ord] of norm) {
         await tx.block.update({ where: { id }, data: { order: ord } });
       }
       // Place the moved block at the (now integer-spaced) midpoint.
-      await tx.block.update({
+      return tx.block.update({
         where: { id: block.id },
         data: { parent_block_id: newParentId, order: newOrder },
       });
     });
-  } else {
-    await getPrisma().block.update({
-      where: { id: block.id },
-      data: { parent_block_id: newParentId, order: newOrder },
-    });
+    return toBlockDTO(updated);
   }
 
-  const updated = await getPrisma().block.findUnique({
+  const updated = await getPrisma().block.update({
     where: { id: block.id },
+    data: { parent_block_id: newParentId, order: newOrder },
   });
-  return toBlockDTO(updated!);
+  return toBlockDTO(updated);
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -264,18 +260,17 @@ async function loadBlockInAccessiblePage(blockId: string, userId: string) {
  * ancestor chain; if we hit `blockId`, reparenting would form a cycle.
  */
 async function isDescendant(blockId: string, candidateParentId: string): Promise<boolean> {
-  let current: string | null = candidateParentId;
-  const guard = new Set<string>();
-  while (current !== null) {
-    const id: string = current;
-    if (id === blockId) return true;
-    if (guard.has(id)) return false; // safety against pre-existing cycle
-    guard.add(id);
-    const row = await getPrisma().block.findUnique({
-      where: { id },
-      select: { parent_block_id: true },
-    });
-    current = row?.parent_block_id ?? null;
-  }
-  return false;
+  if (candidateParentId === blockId) return true;
+  // One recursive query instead of one per level (depth-capped for cycles).
+  const [row] = await getPrisma().$queryRaw<Array<{ hit: boolean }>>`
+    WITH RECURSIVE chain(id, parent_block_id, depth) AS (
+      SELECT id, parent_block_id, 0 FROM blocks WHERE id = ${candidateParentId}
+      UNION ALL
+      SELECT b.id, b.parent_block_id, c.depth + 1
+      FROM blocks b JOIN chain c ON b.id = c.parent_block_id
+      WHERE c.depth < ${MAX_TREE_DEPTH} AND c.id <> ${blockId}
+    )
+    SELECT EXISTS (SELECT 1 FROM chain WHERE id = ${blockId}) AS hit
+  `;
+  return Boolean(row?.hit);
 }

@@ -15,8 +15,8 @@ async function signInAsDemo(page: Page): Promise<void> {
   await page.goto("/login");
   await page.getByPlaceholder("Email").fill("demo@notion.local");
   await page.getByPlaceholder("Password").fill("password123");
-  await page.getByText("Sign in", { exact: true }).click();
-  await expect(page.getByText("Welcome back")).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).not.toHaveURL(/login/);
 }
 
 async function makePage(page: Page, title: string): Promise<string> {
@@ -75,8 +75,8 @@ test.describe("Expo web app", () => {
     await expect(page).toHaveURL(/\/login$/);
     await page.getByPlaceholder("Email").fill(email);
     await page.getByPlaceholder("Password").fill("password123");
-    await page.getByText("Sign in", { exact: true }).click();
-    await expect(page.getByText("Welcome back")).toHaveCount(0);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page).not.toHaveURL(/login/);
 
     // Landed back in the app, now server-backed, with the local Personal
     // workspace adopted into the account.
@@ -95,7 +95,7 @@ test.describe("Expo web app", () => {
     await expect(page).toHaveURL(/\/page\/demo-welcome-page/);
     await expect(page.getByText("My Workspace")).toBeVisible();
     await expect(page.getByText("Welcome", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("Trash")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Trash" })).toBeVisible();
     await expect(page.getByText("Search")).toBeVisible();
   });
 
@@ -106,7 +106,7 @@ test.describe("Expo web app", () => {
 
     await expect(page.getByText("E2E editor page")).toBeVisible();
     await page.getByRole("button", { name: "Click here to start writing" }).click();
-    const input = page.getByPlaceholder("Type something…").first();
+    const input = page.getByPlaceholder("Type / for blocks").first();
     await expect(input).toBeVisible();
 
     const saved = page.waitForResponse(
@@ -115,7 +115,7 @@ test.describe("Expo web app", () => {
     await input.fill("Persisted from Playwright");
     await saved;
     await page.reload();
-    await expect(page.getByPlaceholder("Type something…").first()).toHaveValue(
+    await expect(page.getByPlaceholder("Type / for blocks").first()).toHaveValue(
       "Persisted from Playwright",
     );
   });
@@ -137,8 +137,38 @@ test.describe("Expo web app", () => {
 
   test("trash screen opens from the sidebar", async ({ page }) => {
     await signInAsDemo(page);
-    await page.getByText("Trash").click();
+    await page.getByRole("link", { name: "Trash" }).click();
     await expect(page).toHaveURL(/\/trash/);
     await expect(page.getByText("Trash", { exact: true }).first()).toBeVisible();
+  });
+
+  test("attach a file, download it, delete it", async ({ page }) => {
+    await signInAsDemo(page);
+    await page.goto(`/page/${await makePage(page, "Attachments")}`);
+
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Attach file" }).click();
+    await (await chooser).setFiles({
+      name: "data.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from("zip bytes"),
+    });
+
+    const download = page.waitForEvent("download");
+    await page.getByLabel("Open data.zip").click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("data.zip");
+    const chunks: Buffer[] = [];
+    for await (const chunk of await file.createReadStream()) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks).toString()).toBe("zip bytes");
+
+    // Survives a reload, then goes away for good.
+    await page.reload();
+    await page.getByLabel("Delete data.zip").click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByLabel("Open data.zip")).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Attach file" })).toBeVisible();
+    await expect(page.getByLabel("Open data.zip")).toHaveCount(0);
   });
 });

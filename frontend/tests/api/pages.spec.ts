@@ -399,7 +399,7 @@ test.describe("files", () => {
     expect(res.status()).toBe(413);
   });
 
-  test("wrong type → 400", async ({ request }) => {
+  test("page-less upload of any type → 201", async ({ request }) => {
     await register(request);
     const res = await request.post(`${API}/files`, {
       multipart: {
@@ -411,6 +411,6 @@ test.describe("files", () => {
       },
       headers: CSRF_HEADER,
     });
-    expect(res.status()).toBe(400);
+    expect(res.status()).toBe(201);
   });
 });

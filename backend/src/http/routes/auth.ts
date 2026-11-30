@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppEnv } from "../types.js";
 import { ok } from "../http.js";
-import { csrfGuard } from "../middleware.js";
+import { csrfGuard, turnstileGuard } from "../middleware.js";
 import { setSessionCookies, clearSessionCookies } from "../cookies.js";
 import {
   register,
@@ -39,14 +39,14 @@ function presentedRefreshToken(c: { req: { header: (name: string) => string | un
   );
 }
 
-authRoutes.post("/register", csrfGuard, async (c) => {
+authRoutes.post("/register", csrfGuard, turnstileGuard, async (c) => {
   const input = registerSchema.parse(await c.req.json());
   const session = await register(input);
   setSessionCookies(c, session);
   return ok(c, sessionBody(c, session), 201);
 });
 
-authRoutes.post("/login", csrfGuard, async (c) => {
+authRoutes.post("/login", csrfGuard, turnstileGuard, async (c) => {
   const input = loginSchema.parse(await c.req.json());
   const session = await login(input);
   setSessionCookies(c, session);

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Notuno",
     "slug": "notuno",
-    "version": "0.1.1",
+    "version": "0.1.3",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "scheme": "notuno",
@@ -21,7 +21,6 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.devalv.notuno",
-      "buildNumber": "1",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }

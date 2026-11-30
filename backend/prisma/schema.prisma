@@ -223,6 +223,7 @@ model Attachment {
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([page_id])
+  @@index([storage_key])
   @@map("attachments")
 }
 

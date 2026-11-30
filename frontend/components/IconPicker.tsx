@@ -4,7 +4,7 @@ import * as ImagePicker from "expo-image-picker";
 import { ThemedModal } from "@/components/ThemedModal";
 import { LUCIDE_ICONS, PageIcon } from "@/components/PageIcon";
 import { Button, Chip, ErrorBanner, Input } from "@/components/ui";
-import { uploadImage } from "@/lib/api/uploads";
+import { uploadFile } from "@/lib/api/uploads";
 import { friendlyError } from "@/lib/friendlyError";
 import { useSession } from "@/lib/session";
 
@@ -34,7 +34,7 @@ export function IconPicker({
     if (res.canceled || !asset) return;
     setBusy(true);
     try {
-      const att = await uploadImage(
+      const att = await uploadFile(
         { uri: asset.uri, name: asset.fileName ?? "icon.jpg", mimeType: asset.mimeType ?? "image/jpeg" },
         { pageId },
       );

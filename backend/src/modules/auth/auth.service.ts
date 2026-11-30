@@ -15,6 +15,7 @@ import {
   findUserByEmail,
   findUserById,
 } from "../users/users.service.js";
+import { createWorkspace } from "../workspaces/workspaces.service.js";
 import { toUserDTO } from "../users/users.dto.js";
 import { conflict, unauthorized } from "../../utils/errors.js";
 
@@ -66,6 +67,9 @@ export async function register(
     email: input.email,
     passwordHash,
     name: input.name,
+  });
+  await createWorkspace(user.id, {
+    name: input.name ? `${input.name}'s Workspace` : "My Workspace",
   });
   return issueSession(user);
 }

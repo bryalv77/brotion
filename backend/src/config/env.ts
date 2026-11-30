@@ -11,7 +11,10 @@ const envSchema = z.object({
     .default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.string().url(),
-  CLIENT_ORIGIN: z.string().url().default("http://localhost:5173"),
+  CLIENT_ORIGIN: z
+    .string()
+    .refine((v) => v.split(",").every((o) => URL.canParse(o)), "Must be comma-separated URLs")
+    .default("http://localhost:5173"),
   // JWT secrets are required by later tasks; declared now so config shape is stable.
   JWT_ACCESS_SECRET: z.string().min(32).optional(),
   JWT_REFRESH_SECRET: z.string().min(32).optional(),
@@ -20,6 +23,8 @@ const envSchema = z.object({
   COOKIE_SECURE: z
     .union([z.literal("true"), z.literal("false")])
     .default("false"),
+  // Cloudflare Turnstile on web sign-in/sign-up; unset = check is off.
+  TURNSTILE_SECRET_KEY: z.string().optional(),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
 });
 

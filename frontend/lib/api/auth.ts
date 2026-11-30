@@ -16,18 +16,23 @@ export function getMe(): Promise<UserDTO> {
   return request<UserDTO>("me");
 }
 
-export async function login(body: LoginRequest): Promise<UserDTO> {
+const turnstileHeader = (token?: string): Record<string, string> =>
+  token ? { "X-Turnstile-Token": token } : {};
+
+export async function login(body: LoginRequest, turnstileToken?: string): Promise<UserDTO> {
   const res = await request<AuthResponse>("auth/login", {
     method: "POST",
+    headers: turnstileHeader(turnstileToken),
     body: JSON.stringify(body),
   });
   await persistNativeTokens(res);
   return res.user;
 }
 
-export async function register(body: RegisterRequest): Promise<UserDTO> {
+export async function register(body: RegisterRequest, turnstileToken?: string): Promise<UserDTO> {
   const res = await request<AuthResponse>("auth/register", {
     method: "POST",
+    headers: turnstileHeader(turnstileToken),
     body: JSON.stringify(body),
   });
   await persistNativeTokens(res);

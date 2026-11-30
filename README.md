@@ -58,6 +58,7 @@ pnpm --filter backend prisma:deploy
 pnpm --filter backend exec wrangler secret put DATABASE_URL
 pnpm --filter backend exec wrangler secret put JWT_ACCESS_SECRET
 pnpm --filter backend exec wrangler secret put JWT_REFRESH_SECRET
+pnpm --filter backend exec wrangler secret put TURNSTILE_SECRET_KEY       # optional, see below
 pnpm --filter backend exec wrangler r2 bucket create notion-clone-files   # once
 pnpm --filter backend exec wrangler deploy
 
@@ -65,4 +66,6 @@ pnpm --filter frontend build:web
 npx wrangler pages deploy frontend/dist --project-name notion-clone-web
 ```
 
-Set `CLIENT_ORIGIN` in `backend/wrangler.toml` to the Pages URL, and set `EXPO_PUBLIC_API_URL` to the Workers URL for web and native builds.
+Set `CLIENT_ORIGIN` in `backend/wrangler.toml` to the web URLs (comma-separated, no spaces), and set `EXPO_PUBLIC_API_URL` to the Workers URL for web and native builds.
+
+To require a Cloudflare Turnstile check on web sign-in and sign-up, create a widget in the Cloudflare dashboard (Turnstile) for the Pages hostname. Build and deploy the web app with `EXPO_PUBLIC_TURNSTILE_SITE_KEY` set **before** setting `TURNSTILE_SECRET_KEY` on the API, otherwise web sign-in is rejected. The API with the Turnstile CORS header must be deployed before that web build.

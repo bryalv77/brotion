@@ -51,42 +51,48 @@ export async function getAccessibleWorkspace(workspaceId: string, userId: string
   return { workspace, role };
 }
 
+/** Max depth followed when walking parent chains (also bounds pre-existing cycles). */
+export const MAX_TREE_DEPTH = 256;
+
+const RANK_TO_ACCESS: Record<number, PageAccess> = { 1: "VIEWER", 2: "EDITOR", 3: "OWNER" };
+
 /**
  * Resolve a user's effective PageAccess to a page, composing workspace
  * membership with explicit page permissions (including inherited ones from
  * ancestors). Returns null if the user has no access at all.
+ *
+ * One round trip: a recursive CTE walks the ancestor chain in the database
+ * instead of one query per level.
  */
 export async function resolveEffectiveAccess(
   pageId: string,
   userId: string,
 ): Promise<PageAccess | null> {
-  const page = await getPrisma().page.findUnique({
-    where: { id: pageId },
-    include: { workspace: { include: { members: true } } },
-  });
-  if (!page) return null;
+  const [row] = await getPrisma().$queryRaw<
+    Array<{ found: boolean; role: WorkspaceRole | null; perm_rank: number | null }>
+  >`
+    WITH RECURSIVE chain(id, parent_id, depth) AS (
+      SELECT id, parent_id, 0 FROM pages WHERE id = ${pageId}
+      UNION ALL
+      SELECT p.id, p.parent_id, c.depth + 1
+      FROM pages p JOIN chain c ON p.id = c.parent_id
+      WHERE c.depth < ${MAX_TREE_DEPTH}
+    )
+    SELECT
+      EXISTS (SELECT 1 FROM chain) AS found,
+      (SELECT m.role::text FROM pages pg
+         JOIN workspace_members m ON m.workspace_id = pg.workspace_id
+        WHERE pg.id = ${pageId} AND m.user_id = ${userId}) AS role,
+      (SELECT MAX(CASE pp.access::text WHEN 'OWNER' THEN 3 WHEN 'EDITOR' THEN 2 ELSE 1 END)::int
+         FROM page_permissions pp JOIN chain c ON pp.page_id = c.id
+        WHERE pp.user_id = ${userId} AND (c.depth = 0 OR pp.inherit)) AS perm_rank
+  `;
+  if (!row?.found) return null;
 
-  // 1. Workspace membership.
-  const membership = page.workspace.members.find((m) => m.user_id === userId);
-  let best: PageAccess | null = membership ? roleToAccess(membership.role) : null;
-
-  // 2. Walk up the ancestor chain collecting inherited permissions for this user.
-  const ancestorIds = await collectAncestorIds(pageId);
-  const perms = await getPrisma().pagePermission.findMany({
-    where: {
-      page_id: { in: [pageId, ...ancestorIds] },
-      user_id: userId,
-    },
-  });
-  for (const p of perms) {
-    // Only inherited perms from ancestors apply; direct perms on this page
-    // always apply regardless of `inherit`.
-    if (p.page_id !== pageId && !p.inherit) continue;
-    if (best === null || ACCESS_RANK[p.access] > ACCESS_RANK[best]) {
-      best = p.access;
-    }
-  }
-
+  // 1. Workspace membership. 2. Explicit (possibly inherited) permissions.
+  let best: PageAccess | null = row.role ? roleToAccess(row.role) : null;
+  const perm = row.perm_rank ? RANK_TO_ACCESS[Number(row.perm_rank)] : undefined;
+  if (perm && (best === null || ACCESS_RANK[perm] > ACCESS_RANK[best])) best = perm;
   return best;
 }
 
@@ -100,13 +106,14 @@ export async function getAccessiblePage(
   opts: { includeDeleted?: boolean; minAccess?: PageAccess } = {},
 ) {
   const minAccess = opts.minAccess ?? "VIEWER";
-  const page = await getPrisma().page.findUnique({
-    where: { id: pageId },
-  });
+  // Independent queries: run them concurrently, then check in the original order.
+  const [page, access] = await Promise.all([
+    getPrisma().page.findUnique({ where: { id: pageId } }),
+    resolveEffectiveAccess(pageId, userId),
+  ]);
   if (!page) throw notFound("Page not found.");
   if (page.is_deleted && !opts.includeDeleted) throw notFound("Page not found.");
 
-  const access = await resolveEffectiveAccess(pageId, userId);
   if (access === null) throw forbidden("You don't have access to this page.");
   if (ACCESS_RANK[access] < ACCESS_RANK[minAccess]) {
     throw forbidden(`This action requires ${minAccess} access.`);
@@ -117,23 +124,4 @@ export async function getAccessiblePage(
 /** True for OWNER (only owners can manage permissions / permanently delete). */
 export function isOwner(role: WorkspaceRole): boolean {
   return role === "OWNER";
-}
-
-/** Walk up parent_id chain collecting ancestor page ids (not including self). */
-async function collectAncestorIds(pageId: string): Promise<string[]> {
-  const ids: string[] = [];
-  const guard = new Set<string>();
-  let current: string | null = pageId;
-  while (current !== null) {
-    const id: string = current;
-    if (guard.has(id)) break;
-    guard.add(id);
-    const row = await getPrisma().page.findUnique({
-      where: { id },
-      select: { parent_id: true },
-    });
-    current = row?.parent_id ?? null;
-    if (current) ids.push(current);
-  }
-  return ids;
 }

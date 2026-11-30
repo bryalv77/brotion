@@ -85,12 +85,12 @@ export function Button({
       disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityState={{ disabled: Boolean(disabled || loading) }}
-      className={`h-11 items-center justify-center rounded-lg px-5 ${variantClass} ${disabled ? "opacity-50" : ""} ${className}`}
+      className={`h-8 items-center justify-center rounded-md px-3 ${variantClass} ${disabled ? "opacity-50" : ""} ${className}`}
     >
       {loading ? (
         <ActivityIndicator color={variant === "primary" || variant === "danger" ? "#fff" : colors.ink} />
       ) : (
-        <Text className={`text-base font-medium ${textClass}`}>{title}</Text>
+        <Text className={`text-sm font-medium ${textClass}`}>{title}</Text>
       )}
     </Pressable>
   );
@@ -178,7 +178,7 @@ export function Chip({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected: Boolean(active) }}
-      className={`mr-2 min-h-8 justify-center rounded-lg px-3 py-2 ${active ? "bg-accent" : "bg-surface-hover"}`}
+      className={`mr-2 justify-center rounded-md px-2.5 py-1${active ? "bg-accent" : "bg-surface-hover"}`}
     >
       <Text className={`text-xs font-medium ${active ? "text-white" : "text-ink"}`}>{label}</Text>
     </Pressable>

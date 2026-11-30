@@ -1,23 +1,27 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Link, Redirect, router } from "expo-router";
+import { useTurnstile } from "@/hooks/useTurnstile";
 import { useSession } from "@/lib/session";
 import { Button, ErrorBanner, H1, Input, Muted, Screen } from "@/components/ui";
 
 export default function RegisterScreen() {
   const { user, signUp, loading, error } = useSession();
   const [name, setName] = useState("");
+  const turnstile = useTurnstile();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
   if (user) return <Redirect href="/(app)/" />;
 
   const submit = async () => {
+    if (turnstile.pending) return;
     try {
-      await signUp(email.trim(), password, name.trim() || undefined);
+      await signUp(email.trim(), password, name.trim() || undefined, turnstile.token);
       router.replace("/(app)/");
     } catch {
       // Error is surfaced by the store.
+      turnstile.reset();
     }
   };
 
@@ -48,7 +52,8 @@ export default function RegisterScreen() {
           autoComplete="new-password"
           onSubmitEditing={submit}
         />
-        <Button title="Create account" onPress={submit} loading={loading} />
+        {turnstile.widget}
+        <Button title="Create account" onPress={submit} loading={loading} disabled={turnstile.pending} />
         <View className="flex-row justify-center gap-1">
           <Muted>Already have an account?</Muted>
           <Link href="/login" className="text-sm font-medium text-accent">

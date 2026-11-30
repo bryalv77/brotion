@@ -9,7 +9,10 @@ export interface Env extends AppBindings {
   JWT_REFRESH_TTL_DAYS?: string;
   COOKIE_SECURE?: string;
   MAX_UPLOAD_BYTES?: string;
+  TURNSTILE_SECRET_KEY?: string;
   BUCKET: R2Bucket;
+  /** Optional Cloudflare Hyperdrive binding; when present it replaces the Neon driver. */
+  HYPERDRIVE?: Hyperdrive;
 }
 
 let initialized = false;

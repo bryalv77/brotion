@@ -33,8 +33,8 @@ interface SessionState {
   initialize: () => Promise<void>;
   retryOnline: () => Promise<void>;
   continueAsGuest: () => Promise<void>;
-  signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, name?: string) => Promise<void>;
+  signIn: (email: string, password: string, turnstileToken?: string) => Promise<void>;
+  signUp: (email: string, password: string, name?: string, turnstileToken?: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -102,10 +102,10 @@ export const useSession = create<SessionState>((set, get) => ({
     queryClient.clear();
   },
 
-  signIn: async (email, password) => {
+  signIn: async (email, password, turnstileToken) => {
     set({ loading: true, error: null });
     try {
-      const user = await authApi.login({ email, password });
+      const user = await authApi.login({ email, password }, turnstileToken);
       await sessionFlag.set();
       await finishSignIn(user, set);
     } catch (err) {
@@ -117,10 +117,10 @@ export const useSession = create<SessionState>((set, get) => ({
     }
   },
 
-  signUp: async (email, password, name) => {
+  signUp: async (email, password, name, turnstileToken) => {
     set({ loading: true, error: null });
     try {
-      const user = await authApi.register({ email, password, name });
+      const user = await authApi.register({ email, password, name }, turnstileToken);
       await sessionFlag.set();
       await finishSignIn(user, set);
     } catch (err) {

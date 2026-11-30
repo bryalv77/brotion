@@ -13,8 +13,11 @@ export async function parseDocx(buffer: Buffer): Promise<ParsedDocument> {
   const images: ExtractedImage[] = [];
   let imgCounter = 0;
 
+  // Node's mammoth build reads `buffer`; the browser build (which Wrangler
+  // bundles for Workers) only reads `arrayBuffer`. JSZip accepts a Buffer for both.
+  const input = { buffer, arrayBuffer: buffer } as unknown as { buffer: Buffer };
   const result = await mammoth.convertToHtml(
-    { buffer },
+    input,
     {
       convertImage: mammoth.images.imgElement(async (image) => {
         const dataUri = await image.read("base64");

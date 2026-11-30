@@ -1,5 +1,9 @@
 import { Platform } from "react-native";
+import { File, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { request } from "@/lib/api/client";
+import { listAttachments, type AttachmentInfo } from "@/lib/api/attachments";
+import { tokenStorage } from "@/lib/storage";
 import type { AttachmentDTO, PageDTO } from "@notion-clone/shared";
 
 /** Shape returned by expo-image-picker / expo-document-picker assets. */
@@ -29,7 +33,7 @@ async function appendAsset(
   }
 }
 
-export async function uploadImage(
+export async function uploadFile(
   asset: PickedAsset,
   opts?: { pageId?: string; blockId?: string },
 ): Promise<AttachmentDTO> {
@@ -39,6 +43,36 @@ export async function uploadImage(
   if (opts?.blockId) form.append("block_id", opts.blockId);
   const res = await request<{ attachment: AttachmentDTO }>("files", { method: "POST", body: form });
   return res.attachment;
+}
+
+export async function deleteAttachment(pageId: string, id: string): Promise<void> {
+  await request<void>(`pages/${pageId}/attachments/${id}`, { method: "DELETE" });
+}
+
+/** Download an attachment: a browser download on web, the share sheet on native. */
+export async function openAttachment(pageId: string, file: AttachmentInfo): Promise<void> {
+  // The raw downloads below can't refresh an expired session; an API call first does.
+  await listAttachments(pageId);
+
+  if (Platform.OS === "web") {
+    const res = await fetch(file.url, { credentials: "include" });
+    if (!res.ok) throw new Error("Could not download the file.");
+    const href = URL.createObjectURL(await res.blob());
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = file.file_name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(href), 60_000);
+    return;
+  }
+
+  const tokens = await tokenStorage.get();
+  const target = new File(Paths.cache, file.file_name.replace(/[/\\?%*:|"<>#]/g, "_"));
+  const saved = await File.downloadFileAsync(file.url, target, {
+    headers: tokens ? { Authorization: `Bearer ${tokens.accessToken}` } : {},
+    idempotent: true,
+  });
+  await Sharing.shareAsync(saved.uri);
 }
 
 export async function importFile(
