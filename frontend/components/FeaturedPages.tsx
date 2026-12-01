@@ -9,7 +9,7 @@ import { colors } from "@/lib/theme";
 import { PageIcon } from "@/components/PageIcon";
 
 /** Starred pages, listed above the tree. Hidden when empty. */
-export function FeaturedPages() {
+export function FeaturedPages({ onNavigate }: { onNavigate?: () => void }) {
   const featured = useSidebarPrefs((s) => s.featured);
   // shortcut: one getPage per starred id (also fetches blocks); add a batch endpoint if the list grows.
   const results = useQueries({
@@ -24,7 +24,10 @@ export function FeaturedPages() {
       {pages.map((page) => (
         <Pressable
           key={page.id}
-          onPress={() => router.push(`/(app)/page/${page.id}`)}
+          onPress={() => {
+            onNavigate?.();
+            router.push(`/(app)/page/${page.id}`);
+          }}
           accessibilityRole="button"
           className="flex-row items-center gap-2 rounded-md px-2 py-2 active:bg-surface-hover"
         >

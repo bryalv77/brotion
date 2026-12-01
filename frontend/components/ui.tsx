@@ -2,6 +2,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import React from "react";
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -45,16 +46,24 @@ export function ScrollScreen({
   );
 }
 
-export function H1({ children }: { children: React.ReactNode }) {
-  return <Text className="text-3xl font-semibold text-ink">{children}</Text>;
+export function H1({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return (
+    <Text
+      role="heading"
+      aria-level={1}
+      className={`text-[34px] font-semibold leading-[42px] text-ink ${className}`}
+    >
+      {children}
+    </Text>
+  );
 }
 
 export function H2({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <Text className={`text-xl font-medium text-ink ${className}`}>{children}</Text>;
+  return <Text className={`text-2xl font-medium text-ink ${className}`}>{children}</Text>;
 }
 
 export function Muted({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <Text className={`text-sm text-inkLight ${className}`}>{children}</Text>;
+  return <Text className={`text-[17px] text-inkLight ${className}`}>{children}</Text>;
 }
 
 export function Button({
@@ -85,12 +94,12 @@ export function Button({
       disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityState={{ disabled: Boolean(disabled || loading) }}
-      className={`h-8 items-center justify-center rounded-md px-3 ${variantClass} ${disabled ? "opacity-50" : ""} ${className}`}
+      className={`h-11 items-center justify-center rounded-md px-3.5 ${variantClass} ${disabled ? "opacity-50" : ""} ${className}`}
     >
       {loading ? (
         <ActivityIndicator color={variant === "primary" || variant === "danger" ? "#fff" : colors.ink} />
       ) : (
-        <Text className={`text-sm font-medium ${textClass}`}>{title}</Text>
+        <Text className={`text-[17px] font-medium ${textClass}`}>{title}</Text>
       )}
     </Pressable>
   );
@@ -98,12 +107,30 @@ export function Button({
 
 export function Input({
   className = "",
+  style,
+  multiline,
   ...props
 }: TextInputProps & { className?: string }) {
+  // On native single-line TextInput, omit Tailwind's bundled lineHeight so iOS
+  // UITextField does not shift the baseline downward and clip the bottom half.
+  const baseTextClass = Platform.OS === "web" || multiline ? "text-[19px]" : "";
+  const nativeStyle =
+    Platform.OS !== "web" && !multiline
+      ? {
+          fontSize: 19,
+          paddingVertical: 0,
+          textAlignVertical: "center" as const,
+          includeFontPadding: false,
+        }
+      : undefined;
   return (
     <TextInput
-      placeholderTextColor={colors.inkFaint}
-      className={`h-11 rounded-lg border border-border bg-surface px-3 text-base text-ink ${className}`}
+      placeholderTextColor={colors.placeholder}
+      selectionColor={colors.accent}
+      cursorColor={colors.accent}
+      multiline={multiline}
+      className={`h-12 rounded-lg border border-border bg-surface px-3 ${baseTextClass} text-ink ${className}`}
+      style={[nativeStyle, style]}
       {...props}
     />
   );
@@ -178,7 +205,7 @@ export function Chip({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected: Boolean(active) }}
-      className={`mr-2 justify-center rounded-md px-2.5 py-1${active ? "bg-accent" : "bg-surface-hover"}`}
+      className={`mr-2 justify-center rounded-md px-2.5 py-1 ${active ? "bg-accent" : "bg-surface-hover"}`}
     >
       <Text className={`text-xs font-medium ${active ? "text-white" : "text-ink"}`}>{label}</Text>
     </Pressable>

@@ -22,9 +22,12 @@ export function PageDatabases({ pageId, embeddedIds }: { pageId: string; embedde
 
   if (isLoading) return <Loading label="Loading databases…" />;
 
+  const unembedded = databases?.filter((db) => !embeddedIds.includes(db.id)) ?? [];
+  if (unembedded.length === 0) return null;
+
   return (
-    <View className="gap-4">
-      {databases?.filter((db) => !embeddedIds.includes(db.id)).map((db) => (
+    <View className="mt-4 gap-4">
+      {unembedded.map((db) => (
         <View key={db.id} className="gap-3">
           <View className="flex-row items-center justify-between">
             <H2>{db.icon ? `${db.icon} ` : ""}{db.title}</H2>

@@ -106,16 +106,17 @@ test.describe("Expo web app", () => {
 
     await expect(page.getByText("E2E editor page")).toBeVisible();
     await page.getByRole("button", { name: "Click here to start writing" }).click();
-    const input = page.getByPlaceholder("Type / for blocks").first();
+    const input = page.getByRole("textbox", { name: "Type / for blocks" }).first();
     await expect(input).toBeVisible();
 
     const saved = page.waitForResponse(
       (r) => r.request().method() === "PATCH" && r.url().includes("/blocks/") && r.ok(),
     );
-    await input.fill("Persisted from Playwright");
+    await input.click();
+    await page.keyboard.type("Persisted from Playwright");
     await saved;
     await page.reload();
-    await expect(page.getByPlaceholder("Type / for blocks").first()).toHaveValue(
+    await expect(page.getByRole("textbox", { name: "Type / for blocks" }).first()).toHaveText(
       "Persisted from Playwright",
     );
   });

@@ -49,6 +49,42 @@ export async function deleteAttachment(pageId: string, id: string): Promise<void
   await request<void>(`pages/${pageId}/attachments/${id}`, { method: "DELETE" });
 }
 
+const AUDIO_EXT_RE = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i;
+
+export function isAudioAttachment(
+  file: Pick<AttachmentInfo, "file_name" | "mime_type">,
+): boolean {
+  return (
+    file.mime_type?.toLowerCase().startsWith("audio/") ||
+    AUDIO_EXT_RE.test(file.file_name)
+  );
+}
+
+/** Resolve an authenticated attachment to a playable local/blob URI. */
+export async function resolvePlayableAttachmentUri(
+  pageId: string,
+  file: AttachmentInfo,
+): Promise<{ uri: string; revoke?: () => void }> {
+  // Refresh auth session if expired before fetching the raw binary URL.
+  await listAttachments(pageId);
+
+  if (Platform.OS === "web") {
+    const res = await fetch(file.url, { credentials: "include" });
+    if (!res.ok) throw new Error("Could not load the audio file.");
+    const uri = URL.createObjectURL(await res.blob());
+    return { uri, revoke: () => URL.revokeObjectURL(uri) };
+  }
+
+  const tokens = await tokenStorage.get();
+  const safeName = `${file.id}_${file.file_name.replace(/[/\\?%*:|"<>#]/g, "_")}`;
+  const target = new File(Paths.cache, safeName);
+  const saved = await File.downloadFileAsync(file.url, target, {
+    headers: tokens ? { Authorization: `Bearer ${tokens.accessToken}` } : {},
+    idempotent: true,
+  });
+  return { uri: saved.uri };
+}
+
 /** Download an attachment: a browser download on web, the share sheet on native. */
 export async function openAttachment(pageId: string, file: AttachmentInfo): Promise<void> {
   // The raw downloads below can't refresh an expired session; an API call first does.

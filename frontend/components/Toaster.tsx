@@ -39,7 +39,7 @@ export function Toaster() {
             backgroundColor: toast.type === "error" ? colors.danger : "#37352f",
           }}
         >
-          <Text style={{ flexShrink: 1, color: "#ffffff", fontSize: 14 }}>
+          <Text style={{ flexShrink: 1, color: "#ffffff", fontSize: 16 }}>
             {toast.message}
           </Text>
           {toast.action ? (
@@ -51,7 +51,7 @@ export function Toaster() {
               accessibilityRole="button"
               hitSlop={12}
             >
-              <Text style={{ color: "#ffffff", fontSize: 14, fontWeight: "500", textDecorationLine: "underline" }}>
+              <Text style={{ color: "#ffffff", fontSize: 16, fontWeight: "500", textDecorationLine: "underline" }}>
                 {toast.action.label}
               </Text>
             </Pressable>

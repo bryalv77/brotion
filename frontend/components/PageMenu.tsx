@@ -1,26 +1,29 @@
 import { ThemedModal } from "@/components/ThemedModal";
-import { useState } from "react";
-import { Modal, Platform, Pressable, Share, Text, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Platform, Pressable, Share, Text, View } from "react-native";
 import { router } from "expo-router";
 import * as Linking from "expo-linking";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal } from "lucide-react-native";
+import { MoreHorizontal, Share2, Star, Trash2 } from "lucide-react-native";
 import { deletePage } from "@/lib/data/pages";
 import { createPublicLink, deletePermission, listPermissions } from "@/lib/api/permissions";
 import { useSession } from "@/lib/session";
+import { useSidebarPrefs } from "@/stores/sidebarPrefs";
 import { useToast } from "@/stores/toast";
 import { friendlyError } from "@/lib/friendlyError";
 import { colors } from "@/lib/theme";
 import { qk } from "@/lib/queryClient";
 import { Button, H2, Muted } from "@/components/ui";
 
-/** "⋯" button → sheet with Publish/Share and Delete for one page. */
+/** "⋯" button → sheet with Favorite, Publish/Share, and Delete for one page. */
 export function PageMenu({ pageId, className = "" }: { pageId: string; className?: string }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"menu" | "share" | "delete">("menu");
   const qc = useQueryClient();
   const { showToast } = useToast();
   const signedIn = useSession((s) => s.mode === "user");
+  const isFeatured = useSidebarPrefs((s) => s.featured.includes(pageId));
+  const toggleFeatured = useSidebarPrefs((s) => s.toggleFeatured);
 
   const close = () => {
     setOpen(false);
@@ -89,8 +92,32 @@ export function PageMenu({ pageId, className = "" }: { pageId: string; className
           >
             {view === "menu" ? (
               <>
-                <MenuItem label="Share / publish" onPress={() => setView("share")} />
-                <MenuItem label="Delete page" danger onPress={() => setView("delete")} />
+                <MenuItem
+                  icon={
+                    <Star
+                      size={18}
+                      strokeWidth={1.5}
+                      color={isFeatured ? colors.warning : colors.inkLight}
+                      fill={isFeatured ? colors.warning : "none"}
+                    />
+                  }
+                  label={isFeatured ? "Remove from favorites" : "Add to favorites"}
+                  onPress={() => {
+                    toggleFeatured(pageId);
+                    close();
+                  }}
+                />
+                <MenuItem
+                  icon={<Share2 size={18} strokeWidth={1.5} color={colors.inkLight} />}
+                  label="Share / publish"
+                  onPress={() => setView("share")}
+                />
+                <MenuItem
+                  icon={<Trash2 size={18} strokeWidth={1.5} color={colors.danger} />}
+                  label="Delete page"
+                  danger
+                  onPress={() => setView("delete")}
+                />
               </>
             ) : view === "delete" ? (
               <>
@@ -136,16 +163,25 @@ export function PageMenu({ pageId, className = "" }: { pageId: string; className
   );
 }
 
-function MenuItem({ label, onPress, danger }: { label: string; onPress: () => void; danger?: boolean }) {
+function MenuItem({
+  icon,
+  label,
+  onPress,
+  danger,
+}: {
+  icon?: ReactNode;
+  label: string;
+  onPress: () => void;
+  danger?: boolean;
+}) {
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      className="h-11 justify-center rounded-lg px-3 active:bg-surface-hover"
+      className="min-h-11 flex-row items-center gap-3 rounded-lg px-3 py-2 active:bg-surface-hover"
     >
-      <View>
-        <Text className={`text-base ${danger ? "text-danger" : "text-ink"}`}>{label}</Text>
-      </View>
+      {icon}
+      <Text className={`text-base ${danger ? "text-danger" : "text-ink"}`}>{label}</Text>
     </Pressable>
   );
 }

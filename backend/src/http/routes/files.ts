@@ -33,7 +33,43 @@ filesRoutes.post("/", requireAuth, csrfGuard, async (c) => {
 
 filesRoutes.get("/:key", requireAuth, async (c) => {
   const { bytes, headers } = await readUpload(c.env.BUCKET, c.req.param("key"), c.get("user").id);
-  return new Response(bytes, { headers });
+  const total = bytes.byteLength;
+  const range = c.req.header("range");
+
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (match && (match[1] !== "" || match[2] !== "")) {
+      let start: number;
+      let end: number;
+      if (match[1] === "") {
+        const suffix = Number(match[2]);
+        start = Math.max(0, total - suffix);
+        end = total - 1;
+      } else {
+        start = Number(match[1]);
+        end = match[2] === "" ? total - 1 : Math.min(Number(match[2]), total - 1);
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start >= total || start > end) {
+        return new Response(null, {
+          status: 416,
+          headers: { ...headers, "Content-Range": `bytes */${total}` },
+        });
+      }
+      const chunk = bytes.slice(start, end + 1);
+      return new Response(chunk, {
+        status: 206,
+        headers: {
+          ...headers,
+          "Content-Range": `bytes ${start}-${end}/${total}`,
+          "Content-Length": String(chunk.byteLength),
+        },
+      });
+    }
+  }
+
+  return new Response(bytes, {
+    headers: { ...headers, "Content-Length": String(total) },
+  });
 });
 
 /** GET /pages/:pageId/attachments — mounted by app.ts from this module. */

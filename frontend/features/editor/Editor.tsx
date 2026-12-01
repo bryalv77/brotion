@@ -1,20 +1,14 @@
-import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from "react";
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-} from "react-native";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Animated, Pressable, Text, View } from "react-native";
 import type { BlockDTO, BlockType } from "@notion-clone/shared";
 import { createBlock, deleteBlock, reorderBlock, updateBlock } from "@/lib/data/blocks";
 import { qk, queryClient } from "@/lib/queryClient";
 import { ErrorBanner } from "@/components/ui";
 import { colors } from "@/lib/theme";
 import { useToast } from "@/stores/toast";
-import { BlockRow } from "./BlockRow";
+import { BlockRow, isTextType, type BlockFormatBar } from "./BlockRow";
 import type { BlockConversion } from "./SlashMenu";
-import { blockToText, makeBlock, textToContent } from "./blocks";
+import { blockToRuns, blockToText, makeBlock, richTextToContent, textToContent } from "./blocks";
 import { useDebouncedCallback } from "./useBlockSync";
 import { friendlyError } from "@/lib/friendlyError";
 
@@ -54,18 +48,54 @@ function optimisticBlock(
   };
 }
 
+function BlinkingCursor() {
+  const opacity = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, { toValue: 1, duration: 0, useNativeDriver: true }),
+        Animated.delay(530),
+        Animated.timing(opacity, { toValue: 0, duration: 0, useNativeDriver: true }),
+        Animated.delay(530),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [opacity]);
+  return (
+    <Animated.View
+      style={{
+        width: 2,
+        height: 24,
+        borderRadius: 1,
+        backgroundColor: colors.accent,
+        opacity,
+      }}
+    />
+  );
+}
+
 export interface EditorHandle {
   /** Add a paragraph at the end and focus it (no-op if one is already empty there). */
   appendParagraph: () => void;
+  /** Focus the first text block, or create and focus a new paragraph if the page is empty. */
+  focusFirstOrAppend: () => void;
 }
 
-export const Editor = forwardRef<EditorHandle, { pageId: string; initialBlocks: BlockDTO[] }>(function Editor(
-  { pageId, initialBlocks },
-  ref,
-) {
+export const Editor = forwardRef<
+  EditorHandle,
+  {
+    pageId: string;
+    initialBlocks: BlockDTO[];
+    onFormatBarChange?: (blockId: string, bar: BlockFormatBar | null) => void;
+  }
+>(function Editor({ pageId, initialBlocks, onFormatBarChange }, ref) {
   const [blocks, setBlocks] = useState<BlockDTO[]>(() => initialBlocks);
   const blocksRef = useRef<BlockDTO[]>(initialBlocks);
   const dirtyRef = useRef<Map<string, PendingUpdate>>(new Map());
+  // Preserve React keys across optimistic tempId -> persisted id swaps so focused inputs don't remount.
+  const stableKeysRef = useRef<Map<string, string>>(new Map());
+  const keyFor = (id: string) => stableKeysRef.current.get(id) ?? id;
   const [error, setError] = useState<string | null>(null);
   const showToast = useToast((s) => s.showToast);
   // Block that should grab keyboard focus when it mounts (the one just inserted).
@@ -159,19 +189,9 @@ export const Editor = forwardRef<EditorHandle, { pageId: string; initialBlocks: 
     [queueContent, debouncedSave],
   );
 
-  const handleToggleChecked = useCallback(
-    (id: string, checked: boolean) => {
-      const block = blocksRef.current.find((b) => b.id === id);
-      if (!block) return;
-      queueContent(id, { ...textToContent("todo", blockToText(block), block), checked });
-      debouncedSave();
-    },
-    [queueContent, debouncedSave],
-  );
-
-  /** Insert an empty paragraph after `afterId`, or at the end when omitted. */
-  const insertParagraph = useCallback(
-    (afterId?: string) => {
+  /** Insert an empty block of `type` after `afterId`, or at the end when omitted. */
+  const insertBlock = useCallback(
+    (type: BlockType = "paragraph", afterId?: string) => {
       debouncedSave.flush();
       const current = blocksRef.current;
       const index = afterId ? current.findIndex((b) => b.id === afterId) : current.length - 1;
@@ -184,26 +204,33 @@ export const Editor = forwardRef<EditorHandle, { pageId: string; initialBlocks: 
           : 1;
 
       const id = tempId();
+      stableKeysRef.current.set(id, id);
+      const createdShape = makeBlock(type);
       setFocusId(id);
+      setFocusNonce((n) => n + 1);
       setBlocksSafe([
         ...current.slice(0, index + 1),
         optimisticBlock(
           id,
           pageId,
-          "paragraph",
-          { type: "paragraph", rich_text: [] },
+          type,
+          createdShape.content as Record<string, unknown>,
           order,
         ),
         ...current.slice(index + 1),
       ]);
 
-      const paragraph = makeBlock("paragraph");
       void createBlock(pageId, {
-        type: "paragraph",
-        content: paragraph.content as Record<string, unknown>,
+        type,
+        content: createdShape.content as Record<string, unknown>,
         ...(canAnchor && anchor ? { after_id: anchor.id } : {}),
       })
         .then((created) => {
+          // Keep the same React key so the focused TextInput stays mounted and the cursor never drops.
+          const stableKey = stableKeysRef.current.get(id) ?? id;
+          stableKeysRef.current.set(created.id, stableKey);
+          stableKeysRef.current.delete(id);
+
           // Keep anything the user typed into the optimistic temp block: it
           // was keyed by the temp id, so carry it over to the real block and
           // queue a PATCH for the created row.
@@ -222,6 +249,12 @@ export const Editor = forwardRef<EditorHandle, { pageId: string; initialBlocks: 
         .catch((err: unknown) => fail(err, "Could not add block"));
     },
     [pageId, debouncedSave, setBlocksSafe, invalidate, fail],
+  );
+
+  /** Insert an empty paragraph after `afterId`, or at the end when omitted. */
+  const insertParagraph = useCallback(
+    (afterId?: string) => insertBlock("paragraph", afterId),
+    [insertBlock],
   );
 
   const handleDelete = useCallback(
@@ -262,17 +295,17 @@ export const Editor = forwardRef<EditorHandle, { pageId: string; initialBlocks: 
       const index = current.findIndex((b) => b.id === id);
       if (index < 0) return;
       const block = current[index];
-      const text = blockToText(block);
+      const runs = blockToRuns(block);
 
       let content: Record<string, unknown>;
       switch (conversion.type) {
         case "image": {
-          content = textToContent("image", text, block);
+          content = richTextToContent("image", runs, block);
           if (conversion.extras?.url !== undefined) content.url = conversion.extras.url;
           break;
         }
         case "page_ref": {
-          content = textToContent("page_ref", text, block);
+          content = richTextToContent("page_ref", runs, block);
           if (conversion.extras?.pageId !== undefined) content.page_id = conversion.extras.pageId;
           if (conversion.extras?.title !== undefined) content.title = conversion.extras.title;
           break;
@@ -282,7 +315,7 @@ export const Editor = forwardRef<EditorHandle, { pageId: string; initialBlocks: 
           break;
         }
         default:
-          content = textToContent(conversion.type, text, block);
+          content = richTextToContent(conversion.type, runs, block);
       }
 
       if (conversion.type === "page_ref" || conversion.type === "database") {
@@ -370,6 +403,15 @@ export const Editor = forwardRef<EditorHandle, { pageId: string; initialBlocks: 
         }
         insertParagraph();
       },
+      focusFirstOrAppend: () => {
+        const firstText = blocksRef.current.find((b) => isTextType(b.type));
+        if (firstText) {
+          setFocusId(firstText.id);
+          setFocusNonce((n) => n + 1);
+          return;
+        }
+        insertParagraph();
+      },
     }),
     [insertParagraph],
   );
@@ -378,10 +420,21 @@ export const Editor = forwardRef<EditorHandle, { pageId: string; initialBlocks: 
   const topLevel = blocks.filter((b) => b.type !== "table_row");
   let numbered = 0;
   const rows = topLevel.map((block) => {
-    numbered = block.type === "numbered_list_item" ? numbered + 1 : 0;
+    const startIndex = block.type === "numbered_list_item" ? numbered + 1 : 0;
+    if (block.type === "numbered_list_item") {
+      const count =
+        block.content.type === "numbered_list_item" &&
+        Array.isArray(block.content.items) &&
+        block.content.items.length > 0
+          ? block.content.items.length
+          : 1;
+      numbered += count;
+    } else {
+      numbered = 0;
+    }
     return {
       block,
-      listIndex: numbered,
+      listIndex: startIndex,
       tableRows: blocks.filter(
         (r) => r.type === "table_row" && r.parent_block_id === block.id,
       ),
@@ -389,72 +442,88 @@ export const Editor = forwardRef<EditorHandle, { pageId: string; initialBlocks: 
   });
 
   return (
-    <KeyboardAvoidingView
-      className="flex-1 bg-surface"
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-    >
-      <ScrollView
-        className="flex-1"
-        contentContainerStyle={{ paddingTop: 16 }}
-        keyboardShouldPersistTaps="handled"
-      >
-        {saveState !== "idle" ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            className="pb-2 text-right text-xs text-inkLight"
-          >
-            {saveState === "saving" ? "Saving…" : "Saved"}
-          </Text>
-        ) : null}
+    <View className="bg-surface">
+      {saveState !== "idle" ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          className="pb-2 text-right text-xs text-inkLight"
+        >
+          {saveState === "saving" ? "Saving…" : "Saved"}
+        </Text>
+      ) : null}
 
-        {error ? (
+      {error ? (
+        <Pressable
+          onPress={() => setError(null)}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss error"
+        >
+          <ErrorBanner message={error} />
+        </Pressable>
+      ) : null}
+      {error && failedSave ? (
+        <Pressable
+          onPress={() => {
+            setError(null);
+            saveDirty();
+          }}
+          accessibilityRole="button"
+          hitSlop={12}
+          className="mb-2 min-h-11 justify-center self-start"
+        >
+          <Text className="text-sm font-medium text-accent">Retry saving</Text>
+        </Pressable>
+      ) : null}
+
+      {rows.length === 0 ? (
+        <View className="gap-3 py-2">
           <Pressable
-            onPress={() => setError(null)}
+            onPress={() => insertParagraph()}
             accessibilityRole="button"
-            accessibilityLabel="Dismiss error"
+            accessibilityLabel="Click here to start writing"
+            className="flex-row items-center gap-2 rounded-lg border border-dashed border-border px-3.5 py-4 active:bg-surface-hover"
           >
-            <ErrorBanner message={error} />
+            <BlinkingCursor />
+            <Text className="text-[19px] text-inkLight">Click here to start writing</Text>
           </Pressable>
-        ) : null}
-        {error && failedSave ? (
-          <Pressable
-            onPress={() => {
-              setError(null);
-              saveDirty();
-            }}
-            accessibilityRole="button"
-            hitSlop={12}
-            className="mb-2 min-h-11 justify-center self-start"
-          >
-            <Text className="text-sm font-medium text-accent">Retry saving</Text>
-          </Pressable>
-        ) : null}
+          <View className="flex-row flex-wrap items-center gap-2">
+            {(
+              [
+                { label: "Heading", type: "heading1" },
+                { label: "To-do", type: "todo" },
+                { label: "Bullet list", type: "bulleted_list_item" },
+              ] as const
+            ).map((starter) => (
+              <Pressable
+                key={starter.type}
+                onPress={() => insertBlock(starter.type)}
+                accessibilityRole="button"
+                className="rounded-md bg-surface-hover px-3 py-1.5 active:bg-surface-active"
+              >
+                <Text className="text-sm text-inkLight">+ {starter.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
 
-        {rows.length === 0 ? (
-          <Pressable onPress={() => insertParagraph()} accessibilityRole="button" className="py-6">
-            <Text className="text-base text-inkFaint">Click here to start writing</Text>
-          </Pressable>
-        ) : null}
-
-        {rows.map(({ block, listIndex, tableRows }) => (
-          <BlockRow
-            key={block.id}
-            block={block}
-            listIndex={listIndex}
-            tableRows={tableRows}
-            onChangeText={handleChangeText}
-            onChangeContent={handleChangeContent}
-            onToggleChecked={handleToggleChecked}
-            onAddBelow={insertParagraph}
-            onDelete={handleDelete}
-            onConvert={handleConvert}
-            onMove={handleMove}
-            autoFocus={block.id === focusId}
-            focusNonce={focusNonce}
-          />
-        ))}
-
-      </ScrollView>
-    </KeyboardAvoidingView>
+      {rows.map(({ block, listIndex, tableRows }) => (
+        <BlockRow
+          key={keyFor(block.id)}
+          block={block}
+          listIndex={listIndex}
+          tableRows={tableRows}
+          onChangeText={handleChangeText}
+          onChangeContent={handleChangeContent}
+          onAddBelow={insertParagraph}
+          onDelete={handleDelete}
+          onConvert={handleConvert}
+          onMove={handleMove}
+          onFormatBarChange={onFormatBarChange}
+          autoFocus={block.id === focusId}
+          focusNonce={focusNonce}
+        />
+      ))}
+    </View>
   );
 });

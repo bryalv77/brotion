@@ -35,10 +35,11 @@ interface PageTreeProps {
   workspaceId: string;
   parentId?: string | null;
   depth?: number;
+  onNavigate?: () => void;
 }
 
 /** Recursive sidebar tree. Each level loads its children with useChildPages. */
-export function PageTree({ workspaceId, parentId = null, depth = 0 }: PageTreeProps) {
+export function PageTree({ workspaceId, parentId = null, depth = 0, onNavigate }: PageTreeProps) {
   const { data, isLoading } = useChildPages(workspaceId, parentId);
   const sort = useSidebarPrefs((s) => s.sort);
   const pages = sortPages(data, sort);
@@ -68,7 +69,7 @@ export function PageTree({ workspaceId, parentId = null, depth = 0 }: PageTreePr
     <View>
       {depth === 0 ? (
         <View className="mb-1 flex-row items-center justify-between px-2">
-          <Text className="text-xs text-inkFaint">Pages</Text>
+          <Text className="text-sm text-inkFaint">Pages</Text>
           <View className="flex-row items-center">
             <SortMenu />
             <Pressable
@@ -96,6 +97,7 @@ export function PageTree({ workspaceId, parentId = null, depth = 0 }: PageTreePr
           workspaceId={workspaceId}
           depth={depth}
           activePageId={activePageId}
+          onNavigate={onNavigate}
         />
       ))}
 
@@ -111,11 +113,13 @@ function PageTreeNode({
   workspaceId,
   depth,
   activePageId,
+  onNavigate,
 }: {
   page: PageSummaryDTO;
   workspaceId: string;
   depth: number;
   activePageId?: string;
+  onNavigate?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const createPage = useCreatePage(workspaceId);
@@ -181,14 +185,17 @@ function PageTreeNode({
         )}
 
         <Pressable
-          onPress={() => router.push(`/(app)/page/${page.id}`)}
+          onPress={() => {
+            onNavigate?.();
+            router.push(`/(app)/page/${page.id}`);
+          }}
           accessibilityRole="button"
-          className="min-h-6 flex-1 flex-row items-center gap-2"
+          className="min-h-8 flex-1 flex-row items-center gap-2"
         >
           <PageIcon icon={page.icon} />
           <Text
             numberOfLines={1}
-            className={`flex-1 text-sm ${active ? "font-medium text-ink" : "text-ink"}`}
+            className={`flex-1 text-base ${active ? "font-medium text-ink" : "text-ink"}`}
           >
             {page.title || "Untitled"}
           </Text>
@@ -215,7 +222,7 @@ function PageTreeNode({
 
       {expanded && page.has_children ? (
         <View>
-          <PageTree workspaceId={workspaceId} parentId={page.id} depth={depth + 1} />
+          <PageTree workspaceId={workspaceId} parentId={page.id} depth={depth + 1} onNavigate={onNavigate} />
         </View>
       ) : null}
     </View>

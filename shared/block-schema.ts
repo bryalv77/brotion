@@ -30,17 +30,32 @@ export interface HeadingContent {
   rich_text: RichText[];
 }
 
+export interface ListItem {
+  id: string;
+  rich_text: RichText[];
+}
+
 export interface ListContent {
   type: "bulleted_list_item" | "numbered_list_item";
   rich_text: RichText[];
+  /** Optional multiple rows inside one list block; `rich_text` mirrors the first item. */
+  items?: ListItem[];
   /** UI-only: whether nested children are collapsed in the sidebar/editor. */
   collapsed?: boolean;
+}
+
+export interface TodoItem {
+  id: string;
+  rich_text: RichText[];
+  checked: boolean;
 }
 
 export interface TodoContent {
   type: "todo";
   rich_text: RichText[];
   checked: boolean;
+  /** Optional multiple checkbox rows inside one to-do block; `rich_text`/`checked` mirror the first item. */
+  items?: TodoItem[];
   collapsed?: boolean;
 }
 

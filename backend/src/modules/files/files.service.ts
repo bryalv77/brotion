@@ -26,6 +26,16 @@ const KNOWN_TYPES = new Map<string, string>([
   [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
   [".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
   [".xls", "application/vnd.ms-excel"],
+  [".mp3", "audio/mpeg"],
+  [".m4a", "audio/mp4"],
+  [".aac", "audio/aac"],
+  [".wav", "audio/wav"],
+  [".ogg", "audio/ogg"],
+  [".oga", "audio/ogg"],
+  [".opus", "audio/opus"],
+  [".flac", "audio/flac"],
+  [".weba", "audio/webm"],
+  [".webm", "audio/webm"],
 ]);
 
 /** Storage keys are a uuid plus a safe extension; anything else could be a path traversal. */
@@ -46,10 +56,14 @@ const storageExt = (name: string): string => {
 export function fileHeaders(key: string, fileName: string): Record<string, string> {
   const mime = mimeForKey(key);
   // SVG can carry scripts, so it must never open as a page on the API's origin.
-  const inline = mime === "application/pdf" || (mime.startsWith("image/") && mime !== "image/svg+xml");
+  const inline =
+    mime === "application/pdf" ||
+    mime.startsWith("audio/") ||
+    (mime.startsWith("image/") && mime !== "image/svg+xml");
   return {
     "Content-Type": mime,
     "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    "Accept-Ranges": "bytes",
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private",
   };

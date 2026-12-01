@@ -63,11 +63,14 @@ export async function ensureLocalSeeded(): Promise<void> {
       type: "todo",
       rich_text: [text("Write your first note")],
       checked: false,
-    },
-    {
-      type: "todo",
-      rich_text: [text("Press the ➕ in the sidebar to create a page")],
-      checked: false,
+      items: [
+        { id: "welcome-todo-1", rich_text: [text("Write your first note")], checked: false },
+        {
+          id: "welcome-todo-2",
+          rich_text: [text("Press the ➕ in the sidebar to create a page")],
+          checked: false,
+        },
+      ],
     },
     {
       type: "callout",

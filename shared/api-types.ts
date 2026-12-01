@@ -391,7 +391,18 @@ export interface LinkRichText {
   text: string;
 }
 
-export type TextMark = "bold" | "italic" | "underline" | "strike" | "code" | "color";
+export type TextMark =
+  | "bold"
+  | "italic"
+  | "underline"
+  | "strike"
+  | "code"
+  | "color"
+  | "h1"
+  | "h2"
+  | "h3"
+  | "h4"
+  | "h5";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Block content (type-specific). See block-schema.ts for full docs.
@@ -401,7 +412,9 @@ import type {
   BlockContent,
   ParagraphContent,
   HeadingContent,
+  ListItem,
   ListContent,
+  TodoItem,
   TodoContent,
   QuoteContent,
   CalloutContent,
@@ -416,7 +429,9 @@ export type {
   BlockContent,
   ParagraphContent,
   HeadingContent,
+  ListItem,
   ListContent,
+  TodoItem,
   TodoContent,
   QuoteContent,
   CalloutContent,

@@ -8,6 +8,7 @@
     "dev:backend": "pnpm --filter backend dev",
     "web": "pnpm --filter frontend web",
     "ios": "pnpm --filter frontend ios",
+    "testflight": "pnpm --filter frontend testflight",
     "android": "pnpm --filter frontend android",
     "build": "pnpm -r build",
     "start": "pnpm --filter backend start",

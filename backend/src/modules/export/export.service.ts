@@ -27,12 +27,37 @@ function blockToMarkdown(block: Block): string {
       return `\n## ${text}\n`;
     case "heading3":
       return `\n### ${text}\n`;
-    case "bulleted_list_item":
+    case "bulleted_list_item": {
+      const items = Array.isArray(c.items) && c.items.length > 0 ? c.items : null;
+      if (items) {
+        return items
+          .map((item) => `- ${richTextToMd(Array.isArray((item as Record<string, unknown>).rich_text) ? ((item as Record<string, unknown>).rich_text as unknown[]) : [])}`)
+          .join("\n");
+      }
       return `- ${text}`;
-    case "numbered_list_item":
+    }
+    case "numbered_list_item": {
+      const items = Array.isArray(c.items) && c.items.length > 0 ? c.items : null;
+      if (items) {
+        return items
+          .map((item, idx) => `${idx + 1}. ${richTextToMd(Array.isArray((item as Record<string, unknown>).rich_text) ? ((item as Record<string, unknown>).rich_text as unknown[]) : [])}`)
+          .join("\n");
+      }
       return `1. ${text}`;
-    case "todo":
+    }
+    case "todo": {
+      const items = Array.isArray(c.items) && c.items.length > 0 ? c.items : null;
+      if (items) {
+        return items
+          .map((item) => {
+            const rec = item as Record<string, unknown>;
+            const rt = Array.isArray(rec.rich_text) ? (rec.rich_text as unknown[]) : [];
+            return `- [${rec.checked ? "x" : " "}] ${richTextToMd(rt)}`;
+          })
+          .join("\n");
+      }
       return `- [${c.checked ? "x" : " "}] ${text}`;
+    }
     case "quote":
       return `> ${text}`;
     case "callout":
@@ -66,11 +91,21 @@ function richTextToMd(runs: unknown[]): string {
     .join("");
 }
 
-/** Extract readable text from a block (rich_text runs, or code block text). */
+/** Extract readable text from a block (rich_text runs, multi-row items, or code block text). */
 function blockPlainText(block: Block): string {
   const content = block.content as Record<string, unknown>;
   if (typeof content.text === "string" && content.text.trim()) {
     return content.text;
+  }
+  if (Array.isArray(content.items) && content.items.length > 0) {
+    return content.items
+      .map((item) => {
+        const rec = item as Record<string, unknown>;
+        const rt = Array.isArray(rec.rich_text) ? rec.rich_text : [];
+        return rt.map((run) => String((run as Record<string, unknown>).text ?? "")).join("");
+      })
+      .filter(Boolean)
+      .join(" | ");
   }
   const richText = Array.isArray(content.rich_text) ? content.rich_text : [];
   return richText

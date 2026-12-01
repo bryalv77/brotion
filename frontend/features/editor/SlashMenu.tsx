@@ -17,8 +17,10 @@ import {
   ListOrdered,
   Minus,
   Pilcrow,
+  Plus,
   Quote,
   SquareCheck,
+  X,
   type LucideIcon,
 } from "lucide-react-native";
 import { Button, Input } from "@/components/ui";
@@ -39,6 +41,8 @@ export interface SlashMenuProps {
   visible: boolean;
   onClose: () => void;
   onSelect: (conversion: BlockConversion) => void;
+  onAddBelow?: () => void;
+  onDelete?: () => void;
   pageId: string;
 }
 
@@ -52,8 +56,8 @@ interface MenuItem {
   createsChild?: boolean;
 }
 
-// Opened from the "+" on each row, or by typing "/" into an empty text block
-// (detected in BlockRow from the changed value, not from key events).
+// Opened from the three-dot menu at the end of each block, or by typing "/"
+// into an empty text block (detected in BlockRow from the changed value).
 const ITEMS: MenuItem[] = [
   { label: "Text", icon: Pilcrow, group: "Basic", type: "paragraph" },
   { label: "Heading 1", icon: Heading1, group: "Basic", type: "heading1" },
@@ -72,7 +76,14 @@ const ITEMS: MenuItem[] = [
   { label: "Page reference", icon: LinkIcon, group: "Media", type: "page_ref", needsFields: "page_ref" },
 ];
 
-export function SlashMenu({ visible, onClose, onSelect, pageId }: SlashMenuProps) {
+export function SlashMenu({
+  visible,
+  onClose,
+  onSelect,
+  onAddBelow,
+  onDelete,
+  pageId,
+}: SlashMenuProps) {
   const [pending, setPending] = useState<"image" | "page_ref" | null>(null);
   const [url, setUrl] = useState("");
   const [query, setQuery] = useState("");
@@ -135,7 +146,7 @@ export function SlashMenu({ visible, onClose, onSelect, pageId }: SlashMenuProps
               ? "Image URL"
               : pending === "page_ref"
                 ? "Page reference"
-                : "Change block type"}
+                : "Block options"}
           </Text>
           <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={12} className="px-2 py-2">
             <Text className="text-base text-accent">Close</Text>
@@ -195,11 +206,49 @@ export function SlashMenu({ visible, onClose, onSelect, pageId }: SlashMenuProps
               value={query}
               onChangeText={setQuery}
               placeholder="Filter"
-              accessibilityLabel="Filter block types"
+              accessibilityLabel="Filter block options"
               autoCapitalize="none"
               autoCorrect={false}
               className="mb-2"
             />
+            {(() => {
+              const q = query.trim().toLowerCase();
+              const showAdd = Boolean(onAddBelow) && "add block below".includes(q);
+              const showDelete = Boolean(onDelete) && "delete block".includes(q);
+              if (!showAdd && !showDelete) return null;
+              return (
+                <View className="mb-2">
+                  <Text className="px-3 pb-1 pt-2 text-xs text-inkLight">Actions</Text>
+                  {showAdd ? (
+                    <Pressable
+                      onPress={() => {
+                        onAddBelow?.();
+                        onClose();
+                      }}
+                      accessibilityRole="button"
+                      className="min-h-11 flex-row items-center gap-3 rounded-lg px-3 py-2 active:bg-surface-hover"
+                    >
+                      <Plus size={18} strokeWidth={1.5} color={colors.inkLight} />
+                      <Text className="text-base text-ink">Add block below</Text>
+                    </Pressable>
+                  ) : null}
+                  {showDelete ? (
+                    <Pressable
+                      onPress={() => {
+                        onDelete?.();
+                        onClose();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Delete block"
+                      className="min-h-11 flex-row items-center gap-3 rounded-lg px-3 py-2 active:bg-surface-hover"
+                    >
+                      <X size={18} strokeWidth={1.5} color={colors.danger} />
+                      <Text className="text-base text-danger">Delete block</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              );
+            })()}
             {(["Basic", "Lists", "Media"] as const).map((group) => {
               const items = ITEMS.filter(
                 (i) => i.group === group && i.label.toLowerCase().includes(query.trim().toLowerCase()),

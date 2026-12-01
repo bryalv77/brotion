@@ -3,13 +3,14 @@ import { Pressable, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react-native";
-import { deleteAttachment, openAttachment, uploadFile } from "@/lib/api/uploads";
+import { deleteAttachment, isAudioAttachment, openAttachment, uploadFile } from "@/lib/api/uploads";
 import { listAttachments, type AttachmentInfo } from "@/lib/data/attachments";
 import { friendlyError } from "@/lib/friendlyError";
 import { qk } from "@/lib/queryClient";
 import { useSession } from "@/lib/session";
 import { colors } from "@/lib/theme";
 import { useToast } from "@/stores/toast";
+import { AudioPlayerCard } from "@/components/AudioPlayerCard";
 import { ThemedModal } from "@/components/ThemedModal";
 import { Button, H2, Muted } from "@/components/ui";
 
@@ -27,8 +28,12 @@ export function PageAttachments({ pageId }: { pageId: string }) {
   const refresh = () => qc.invalidateQueries({ queryKey: qk.attachments(pageId) });
 
   const attach = useMutation({
-    mutationFn: async () => {
-      const res = await DocumentPicker.getDocumentAsync({ base64: false });
+    mutationFn: async (type?: string) => {
+      const res = await DocumentPicker.getDocumentAsync({
+        base64: false,
+        copyToCacheDirectory: true,
+        ...(type ? { type } : {}),
+      });
       if (!res.canceled) await uploadFile(res.assets[0], { pageId });
     },
     onSuccess: refresh,
@@ -48,45 +53,65 @@ export function PageAttachments({ pageId }: { pageId: string }) {
   if (!signedIn && attachments.length === 0) return null;
 
   return (
-    <View className="gap-2">
+    <View className="mt-6 gap-2">
       {attachments.length > 0 ? <H2>Attachments</H2> : null}
-      {attachments.map((file) => (
-        <View key={file.id} className="flex-row items-center rounded-lg border border-border">
-          <Pressable
-            onPress={() => open.mutate(file)}
-            disabled={open.isPending}
-            accessibilityRole="button"
-            accessibilityLabel={`Open ${file.file_name}`}
-            className="flex-1 flex-row items-center px-3 py-2"
-          >
-            <Muted className="flex-1 text-ink">{file.file_name}</Muted>
-            <Muted className="ml-2 text-xs">
-              {open.isPending && open.variables?.id === file.id
-                ? "Opening…"
-                : `${Math.ceil(file.size_bytes / 1024)} KB`}
-            </Muted>
-          </Pressable>
-          {signedIn ? (
+      {attachments.map((file) =>
+        isAudioAttachment(file) ? (
+          <AudioPlayerCard
+            key={file.id}
+            pageId={pageId}
+            file={file}
+            signedIn={signedIn}
+            onOpen={() => open.mutate(file)}
+            onDelete={() => setRemoving(file)}
+          />
+        ) : (
+          <View key={file.id} className="flex-row items-center rounded-lg border border-border">
             <Pressable
-              onPress={() => setRemoving(file)}
+              onPress={() => open.mutate(file)}
+              disabled={open.isPending}
               accessibilityRole="button"
-              accessibilityLabel={`Delete ${file.file_name}`}
-              hitSlop={8}
-              className="px-3 py-2"
+              accessibilityLabel={`Open ${file.file_name}`}
+              className="flex-1 flex-row items-center px-3 py-2.5"
             >
-              <Trash2 size={16} strokeWidth={1.5} color={colors.inkLight} />
+              <Muted className="flex-1 text-base text-ink">{file.file_name}</Muted>
+              <Muted className="ml-2 text-xs">
+                {open.isPending && open.variables?.id === file.id
+                  ? "Opening…"
+                  : `${Math.ceil(file.size_bytes / 1024)} KB`}
+              </Muted>
             </Pressable>
-          ) : null}
-        </View>
-      ))}
+            {signedIn ? (
+              <Pressable
+                onPress={() => setRemoving(file)}
+                accessibilityRole="button"
+                accessibilityLabel={`Delete ${file.file_name}`}
+                hitSlop={8}
+                className="px-3 py-2"
+              >
+                <Trash2 size={16} strokeWidth={1.5} color={colors.inkLight} />
+              </Pressable>
+            ) : null}
+          </View>
+        ),
+      )}
       {signedIn ? (
-        <Button
-          title="Attach file"
-          variant="secondary"
-          className="self-start"
-          loading={attach.isPending}
-          onPress={() => attach.mutate()}
-        />
+        <View className="flex-row flex-wrap items-center gap-2">
+          <Button
+            title="Attach file"
+            variant="secondary"
+            loading={attach.isPending && !attach.variables}
+            disabled={attach.isPending}
+            onPress={() => attach.mutate(undefined)}
+          />
+          <Button
+            title="Attach audio"
+            variant="secondary"
+            loading={attach.isPending && attach.variables === "audio/*"}
+            disabled={attach.isPending}
+            onPress={() => attach.mutate("audio/*")}
+          />
+        </View>
       ) : null}
 
       <ThemedModal visible={!!removing} animationType="fade" transparent onRequestClose={() => setRemoving(null)}>
